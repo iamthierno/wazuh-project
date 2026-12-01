@@ -98,7 +98,7 @@ cmd_up() {
   done
   log_ok "VMs : ${VMS[*]} (${ips[*]})"
   sleep 3
-  WAZUH_DEPLOY_PASS="$VM_PASS" NO_DEPLOYER=1 "${PROJECT_DIR}/agents/install-agent.sh" "${ips[@]}" -l -u admin -p -n 3 -y
+  WAZUH_DEPLOY_PASS="$VM_PASS" NO_DEPLOYER=1 "${PROJECT_DIR}/agents/install-agent.sh" "${ips[@]}" -l -u admin -p -n 3 -y --offline
 
   log_step "Agents Windows / macOS simulés"
   start_sims "${LAB_DIR}/agent-sim/scenarios/windows.json" "${LAB_DIR}/agent-sim/scenarios/macos.json"
