@@ -22,19 +22,31 @@ H=(-H 'osd-xsrf: true')
 code="$(curl -sk -m 15 -o /dev/null -w '%{http_code}' -u "$AUTH" "${DASH}/api/status")"
 [[ "$code" == 200 ]] || { log_warn "Dashboard non prêt (HTTP ${code}) : import reporté"; exit 1; }
 
-# 1) Champs de l'index pattern (ajoute device.* sans toucher aux réglages Wazuh)
+# 1) Index pattern : créé s'il n'existe pas encore (installation neuve : le
+#    plugin Wazuh ne le crée qu'à la première ouverture du dashboard)
+IP_URL="${DASH}/api/saved_objects/index-pattern/wazuh-alerts-*"
+code="$(curl -sk -m 15 -o /dev/null -w '%{http_code}' -u "$AUTH" "$IP_URL")"
+if [[ "$code" == 404 ]]; then
+  code="$(curl -sk -m 15 -o /dev/null -w '%{http_code}' -u "$AUTH" "${H[@]}" -H 'Content-Type: application/json' \
+    -X POST "$IP_URL" -d '{"attributes":{"title":"wazuh-alerts-*","timeFieldName":"timestamp"}}')"
+  if [[ "$code" == 200 ]]; then log_ok "Index pattern wazuh-alerts-* créé"
+  else log_warn "Création de l'index pattern wazuh-alerts-* impossible (HTTP ${code})"; fi
+fi
+
+# 2) Champs de l'index pattern (ajoute device.* sans toucher aux réglages Wazuh)
 fields="$(curl -sk -m 60 -u "$AUTH" "${H[@]}" \
   "${DASH}/api/index_patterns/_fields_for_wildcard?pattern=wazuh-alerts-*&meta_fields=_source&meta_fields=_id&meta_fields=_type&meta_fields=_index&meta_fields=_score")"
 if jq -e '.fields | length > 0' >/dev/null 2>&1 <<<"$fields"; then
-  jq -c '{attributes: {fields: (.fields | tostring)}}' <<<"$fields" \
-    | curl -sk -m 60 -o /dev/null -u "$AUTH" "${H[@]}" -H 'Content-Type: application/json' \
-        -X PUT "${DASH}/api/saved_objects/index-pattern/wazuh-alerts-*" -d @- \
-    && log_ok "Index pattern wazuh-alerts-* : $(jq '.fields | length' <<<"$fields") champs"
+  code="$(jq -c '{attributes: {fields: (.fields | tostring)}}' <<<"$fields" \
+    | curl -sk -m 60 -o /dev/null -w '%{http_code}' -u "$AUTH" "${H[@]}" -H 'Content-Type: application/json' \
+        -X PUT "$IP_URL" -d @-)"
+  if [[ "$code" == 200 ]]; then log_ok "Index pattern wazuh-alerts-* : $(jq '.fields | length' <<<"$fields") champs"
+  else log_warn "Mise à jour des champs de wazuh-alerts-* impossible (HTTP ${code})"; fi
 else
   log_warn "Lecture des champs de wazuh-alerts-* impossible"
 fi
 
-# 2) Recherches, visualisations et tableau de bord
+# 3) Recherches, visualisations et tableau de bord
 tmp="$(mktemp --suffix=.ndjson)"; trap 'rm -f "$tmp"' EXIT
 python3 "${PROJECT_DIR}/dashboards/build_network_dashboard.py" > "$tmp" || die "Génération des objets impossible"
 res="$(curl -sk -m 60 -u "$AUTH" "${H[@]}" -X POST "${DASH}/api/saved_objects/_import?overwrite=true" -F "file=@${tmp}")"
