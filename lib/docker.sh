@@ -102,6 +102,23 @@ docker_heap() {
   printf '%sm' "$mb"
 }
 
+# Limites (nofile, memlock) du démon Docker : un conteneur ne peut pas les
+# dépasser (VPS, LXC, sandbox). Affiche "nofile memlock" ("unlimited" possible).
+docker_daemon_limits() {
+  local pid nofile memlock
+  pid="$(pidof dockerd 2>/dev/null | awk '{print $1}')"
+  [[ -n "$pid" && -r "/proc/${pid}/limits" ]] || pid=self
+  nofile="$(awk '/^Max open files/{print $5}' "/proc/${pid}/limits")"
+  memlock="$(awk '/^Max locked memory/{print $5}' "/proc/${pid}/limits")"
+  printf '%s %s' "${nofile:-unlimited}" "${memlock:-unlimited}"
+}
+
+# Plafonne une valeur de nofile à la limite du démon
+_cap_nofile() {
+  local want="$1" max="$2"
+  if [[ "$max" == "unlimited" ]] || (( want <= max )); then printf '%s' "$want"; else printf '%s' "$max"; fi
+}
+
 # Télécharge les images manquantes (avec nouvelles tentatives : limite Docker Hub)
 docker_pull_images() {
   local img try
@@ -159,6 +176,16 @@ docker_prepare() {
   register_secret "$API_PASSWORD"; register_secret "$ENROLLMENT_PASSWORD"
   log_ok "Mots de passe prêts (stockés dans ${STATE_FILE})"
 
+  # ulimits adaptées aux limites du démon Docker
+  local nofile_max memlock_max manager_nofile indexer_nofile memlock
+  read -r nofile_max memlock_max <<<"$(docker_daemon_limits)"
+  manager_nofile="$(_cap_nofile 655360 "$nofile_max")"
+  indexer_nofile="$(_cap_nofile 65536 "$nofile_max")"
+  if [[ "$memlock_max" == "unlimited" ]]; then memlock=-1; else memlock="$memlock_max"; fi
+  if [[ "$nofile_max" != "unlimited" ]] && (( nofile_max < 65536 )) || [[ "$memlock" != "-1" ]]; then
+    log_warn "Limites système réduites (fichiers ouverts : ${nofile_max}, mémoire verrouillée : ${memlock_max}) : ulimits des conteneurs adaptées"
+  fi
+
   # Fichier .env de la stack
   umask 077
   cat > "${DOCKER_DIR}/.env" <<EOF
@@ -169,6 +196,9 @@ API_PASSWORD=${API_PASSWORD}
 INDEXER_JAVA_HEAP=$(docker_heap)
 DASHBOARD_PORT=${DASHBOARD_PORT}
 SYSLOG_PORT=${SYSLOG_PORT}
+MANAGER_NOFILE=${manager_nofile}
+INDEXER_NOFILE=${indexer_nofile}
+MEMLOCK_LIMIT=${memlock}
 EOF
   umask 022
   log_ok "Fichier .env généré (heap indexer : $(docker_heap))"

@@ -13,8 +13,12 @@ services:
     hostname: wazuh.manager
     restart: always
     ulimits:
-      memlock: { soft: -1, hard: -1 }
-      nofile: { soft: 655360, hard: 655360 }
+      memlock:
+        soft: ${MEMLOCK_LIMIT:--1}
+        hard: ${MEMLOCK_LIMIT:--1}
+      nofile:
+        soft: ${MANAGER_NOFILE:-655360}
+        hard: ${MANAGER_NOFILE:-655360}
     ports:
       - "1514:1514"
       - "1515:1515"
@@ -59,8 +63,12 @@ services:
     environment:
       OPENSEARCH_JAVA_OPTS: "-Xms${INDEXER_JAVA_HEAP} -Xmx${INDEXER_JAVA_HEAP}"
     ulimits:
-      memlock: { soft: -1, hard: -1 }
-      nofile: { soft: 65536, hard: 65536 }
+      memlock:
+        soft: ${MEMLOCK_LIMIT:--1}
+        hard: ${MEMLOCK_LIMIT:--1}
+      nofile:
+        soft: ${INDEXER_NOFILE:-65536}
+        hard: ${INDEXER_NOFILE:-65536}
     volumes:
       - wazuh-indexer-data:/var/lib/wazuh-indexer
       - ./config/wazuh_indexer_ssl_certs/root-ca.pem:/usr/share/wazuh-indexer/config/certs/root-ca.pem
